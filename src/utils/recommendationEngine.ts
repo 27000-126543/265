@@ -1,4 +1,4 @@
-import type { SimulationTask, Recommendation, Well } from '../types';
+import type { SimulationTask, Recommendation, Well, InjectionPlan } from '../types';
 
 export interface RecommendationOptions {
   gasWeight: number;
@@ -11,6 +11,27 @@ const DEFAULT_OPTIONS: RecommendationOptions = {
   stabilityWeight: 0.4,
   topN: 3,
 };
+
+const HEAT_RATE_RANGE = { min: 100, max: 250, step: 10 };
+const PRESSURE_DROP_RANGE = { min: 2.0, max: 5.0, step: 0.2 };
+
+function calculateEuclideanDistance(
+  a: { heatRate: number; pressureDrop: number },
+  b: { heatRate: number; pressureDrop: number },
+  scales: { heatRateScale: number; pressureDropScale: number }
+): number {
+  const dHeat = (a.heatRate - b.heatRate) / scales.heatRateScale;
+  const dPressure = (a.pressureDrop - b.pressureDrop) / scales.pressureDropScale;
+  return Math.sqrt(dHeat * dHeat + dPressure * dPressure);
+}
+
+function calculateSimilarityScore(distance: number, maxDistance: number): number {
+  return Math.max(0, 1 - distance / (maxDistance + 0.001));
+}
+
+function normalize(value: number, min: number, max: number): number {
+  return Math.max(0, Math.min(1, (value - min) / (max - min)));
+}
 
 export function generateRecommendations(
   well: Well,
@@ -27,6 +48,10 @@ export function generateRecommendations(
     return generateDefaultRecommendations(well);
   }
 
+  const heatRateScale = HEAT_RATE_RANGE.max - HEAT_RATE_RANGE.min;
+  const pressureDropScale = PRESSURE_DROP_RANGE.max - PRESSURE_DROP_RANGE.min;
+  const scales = { heatRateScale, pressureDropScale };
+
   const candidates: Array<{
     heatRate: number;
     pressureDrop: number;
@@ -34,34 +59,69 @@ export function generateRecommendations(
     expectedGas: number;
     stabilityScore: number;
     matchScore: number;
-    similarCases: string[];
+    similarCases: { taskId: string; similarity: number }[];
   }> = [];
 
-  const heatRates = [120, 140, 150, 160, 170, 180, 200];
-  const pressureDrops = [2.5, 3.0, 3.2, 3.5, 3.8, 4.0, 4.5];
+  for (
+    let heatRate = HEAT_RATE_RANGE.min;
+    heatRate <= HEAT_RATE_RANGE.max;
+    heatRate += HEAT_RATE_RANGE.step
+  ) {
+    for (
+      let pressureDrop = PRESSURE_DROP_RANGE.min;
+      pressureDrop <= PRESSURE_DROP_RANGE.max;
+      pressureDrop += PRESSURE_DROP_RANGE.step
+    ) {
+      const targetParams = { heatRate, pressureDrop };
 
-  for (const heatRate of heatRates) {
-    for (const pressureDrop of pressureDrops) {
-      const similar = findSimilarCases(completedTasks, heatRate, pressureDrop);
-      
-      if (similar.length > 0) {
-        const avgGas = similar.reduce((sum, t) => sum + (t.results?.totalGasProduction || 0), 0) / similar.length;
-        const avgStability = similar.reduce((sum, t) => sum + (t.results?.stabilityIndex || 0), 0) / similar.length;
-        
-        const normalizedGas = normalize(avgGas, 50000, 250000);
-        const normalizedStability = avgStability;
-        
+      const taskSimilarities = completedTasks.map((task) => {
+        const taskParams = {
+          heatRate: task.parameters.injectionPlan.heatRate,
+          pressureDrop: task.parameters.injectionPlan.pressureDrop,
+        };
+        const distance = calculateEuclideanDistance(targetParams, taskParams, scales);
+        const similarity = calculateSimilarityScore(distance, 2);
+        return { task, similarity };
+      });
+
+      const similarCases = taskSimilarities
+        .filter((ts) => ts.similarity > 0.5)
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, 5);
+
+      if (similarCases.length > 0) {
+        const weightedGas = similarCases.reduce(
+          (sum, ts) =>
+            sum + (ts.task.results?.totalGasProduction || 0) * ts.similarity,
+          0
+        );
+        const weightedStability = similarCases.reduce(
+          (sum, ts) =>
+            sum + (ts.task.results?.stabilityIndex || 0) * ts.similarity,
+          0
+        );
+        const totalSimilarity = similarCases.reduce((sum, ts) => sum + ts.similarity, 0);
+
+        const expectedGas = totalSimilarity > 0 ? weightedGas / totalSimilarity : 100000;
+        const stabilityScore = totalSimilarity > 0 ? weightedStability / totalSimilarity : 0.7;
+
+        const normalizedGas = normalize(expectedGas, 50000, 250000);
+        const normalizedStability = stabilityScore;
+
         const score = normalizedGas * gasWeight + normalizedStability * stabilityWeight;
-        const matchScore = Math.min(1, similar.length / 3 + 0.5);
+        const matchScore = Math.min(1, similarCases.length / 3 + 0.4);
 
         candidates.push({
           heatRate,
           pressureDrop,
           score,
-          expectedGas: Math.round(avgGas),
-          stabilityScore: avgStability,
+          expectedGas: Math.round(expectedGas),
+          stabilityScore,
           matchScore,
-          similarCases: similar.slice(0, 3).map((t) => t.id),
+          similarCases: similarCases.map((sc) => ({
+            taskId: sc.task.id,
+            similarity: sc.similarity,
+          })),
         });
       }
     }
@@ -80,34 +140,12 @@ export function generateRecommendations(
     wellId: well.id,
     wellName: well.name,
     heatRate: c.heatRate,
-    pressureDrop: c.pressureDrop,
+    pressureDrop: Math.round(c.pressureDrop * 10) / 10,
     expectedGas: c.expectedGas,
     stabilityScore: c.stabilityScore,
     matchScore: c.matchScore,
-    similarCases: c.similarCases,
+    similarCases: c.similarCases.map((sc) => sc.taskId),
   }));
-}
-
-function findSimilarCases(
-  tasks: SimulationTask[],
-  heatRate: number,
-  pressureDrop: number
-): SimulationTask[] {
-  return tasks
-    .filter((t) => {
-      const heatDiff = Math.abs(t.parameters.injectionPlan.heatRate - heatRate);
-      const pressureDiff = Math.abs(t.parameters.injectionPlan.pressureDrop - pressureDrop);
-      return heatDiff <= 20 && pressureDiff <= 0.5;
-    })
-    .sort((a, b) => {
-      const aHeatDiff = Math.abs(a.parameters.injectionPlan.heatRate - heatRate);
-      const bHeatDiff = Math.abs(b.parameters.injectionPlan.heatRate - heatRate);
-      return aHeatDiff - bHeatDiff;
-    });
-}
-
-function normalize(value: number, min: number, max: number): number {
-  return Math.max(0, Math.min(1, (value - min) / (max - min)));
 }
 
 function deduplicateCandidates(
@@ -118,12 +156,12 @@ function deduplicateCandidates(
     expectedGas: number;
     stabilityScore: number;
     matchScore: number;
-    similarCases: string[];
+    similarCases: { taskId: string; similarity: number }[];
   }>
 ): typeof candidates {
   const seen = new Set<string>();
   return candidates.filter((c) => {
-    const key = `${Math.round(c.heatRate / 10) * 10}-${c.pressureDrop.toFixed(1)}`;
+    const key = `${Math.round(c.heatRate / 20) * 20}-${c.pressureDrop.toFixed(1)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -145,7 +183,7 @@ function generateDefaultRecommendations(well: Well): Recommendation[] {
     pressureDrop: d.pressureDrop,
     expectedGas: d.gas,
     stabilityScore: d.stability,
-    matchScore: 0.75,
+    matchScore: 0.65,
     similarCases: [],
   }));
 }
@@ -160,15 +198,27 @@ export function calculatePredictionAccuracy(tasks: SimulationTask[]): number {
   let totalError = 0;
   let count = 0;
 
+  const heatRateScale = HEAT_RATE_RANGE.max - HEAT_RATE_RANGE.min;
+  const pressureDropScale = PRESSURE_DROP_RANGE.max - PRESSURE_DROP_RANGE.min;
+  const scales = { heatRateScale, pressureDropScale };
+
   for (let i = 0; i < completedWithResults.length; i++) {
     for (let j = i + 1; j < completedWithResults.length; j++) {
       const a = completedWithResults[i];
       const b = completedWithResults[j];
       
-      const heatDiff = Math.abs(a.parameters.injectionPlan.heatRate - b.parameters.injectionPlan.heatRate);
-      const pressureDiff = Math.abs(a.parameters.injectionPlan.pressureDrop - b.parameters.injectionPlan.pressureDrop);
+      const paramsA = {
+        heatRate: a.parameters.injectionPlan.heatRate,
+        pressureDrop: a.parameters.injectionPlan.pressureDrop,
+      };
+      const paramsB = {
+        heatRate: b.parameters.injectionPlan.heatRate,
+        pressureDrop: b.parameters.injectionPlan.pressureDrop,
+      };
       
-      if (heatDiff <= 20 && pressureDiff <= 0.5) {
+      const distance = calculateEuclideanDistance(paramsA, paramsB, scales);
+      
+      if (distance < 0.3) {
         const gasDiff = Math.abs(
           (a.results?.totalGasProduction || 0) - (b.results?.totalGasProduction || 0)
         );
@@ -222,5 +272,35 @@ export function calculateDailyPerformance(
     totalTasks: dayTasks.length || 5,
     completedTasks: completedTasks || 4,
     warningsCount: dayWarnings.length || 2,
+  };
+}
+
+export function findOptimalParameters(
+  well: Well,
+  historicalTasks: SimulationTask[],
+  constraints?: {
+    minStability?: number;
+    minGasProduction?: number;
+  }
+): InjectionPlan | null {
+  const recs = generateRecommendations(well, historicalTasks, { topN: 10 });
+  
+  const filtered = recs.filter((r) => {
+    if (constraints?.minStability && r.stabilityScore < constraints.minStability) {
+      return false;
+    }
+    if (constraints?.minGasProduction && r.expectedGas < constraints.minGasProduction) {
+      return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) return null;
+
+  const best = filtered[0];
+  return {
+    heatRate: best.heatRate,
+    pressureDrop: best.pressureDrop,
+    duration: 720,
   };
 }
