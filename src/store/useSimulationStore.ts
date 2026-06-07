@@ -270,6 +270,7 @@ export const useSimulationStore = create<SimulationState>((set, get) => ({
         for (const w of result.warnings) {
           await get().addWarning({
             taskId,
+            taskName: task.name,
             wellId: task.wellId,
             wellName: task.wellName,
             level: w.level,
@@ -548,25 +549,22 @@ export const useSimulationStore = create<SimulationState>((set, get) => ({
   calculateDailyMetrics: async () => {
     const today = new Date();
     const metrics = calculateDailyPerformance(get().tasks, get().warnings, today);
+    const completedTasks = get().tasks.filter((t) => t.status === 'completed').length;
+    const totalGas = get().tasks.reduce((sum, t) => sum + (t.results?.totalGasProduction || 0), 0);
 
     const perfMetrics = {
       date: today.toISOString().split('T')[0],
-      ...metrics,
+      avgCompletionRate: metrics.completionRate,
+      avgPredictionAccuracy: metrics.predictionAccuracy,
+      avgWarningResponseTime: metrics.avgWarningResponseTime,
+      totalTasksCompleted: completedTasks,
+      totalGasProduction: totalGas,
     };
 
     await db.saveDailyPerformance(perfMetrics);
 
-    const completedTasks = get().tasks.filter((t) => t.status === 'completed').length;
-    const totalGas = get().tasks.reduce((sum, t) => sum + (t.results?.totalGasProduction || 0), 0);
-
     set({
-      performanceMetrics: {
-        avgCompletionRate: metrics.completionRate,
-        avgPredictionAccuracy: metrics.predictionAccuracy,
-        avgWarningResponseTime: metrics.avgWarningResponseTime,
-        totalTasksCompleted: completedTasks,
-        totalGasProduction: totalGas,
-      },
+      performanceMetrics: perfMetrics,
     });
   },
 
@@ -677,6 +675,7 @@ async function createSeedData() {
   const warn1: Warning = {
     id: 'warn-seed-1',
     taskId: 't-seed-2',
+    taskName: '高温注热方案验证',
     wellId: well1.id,
     wellName: well1.name,
     level: 'level2',

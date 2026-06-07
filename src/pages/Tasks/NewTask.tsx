@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Upload, Check, X, FileUp, ArrowRight, Save } from 'lucide-react';
+import { Upload, Check, X, FileUp, ArrowRight, Save, Download, AlertCircle } from 'lucide-react';
 import { useSimulationStore } from '../../store/useSimulationStore';
-import * as XLSX from 'xlsx';
+import { parseProfileFile, generateProfileTemplate, type ParseResult } from '../../utils/excelParser';
+import type { ParsedProfileData } from '../../types';
 
 export default function NewTask() {
   const navigate = useNavigate();
@@ -21,11 +22,9 @@ export default function NewTask() {
     frictionAngle: 32,
     tensileStrength: 0.8,
   });
-  const [uploadedFiles, setUploadedFiles] = useState<{
-    profile?: File;
-    injection?: File;
-    mechanics?: File;
-  }>({});
+  const [parsedData, setParsedData] = useState<ParsedProfileData | null>(null);
+  const [parseStatus, setParseStatus] = useState<ParseResult<any> | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
 
   const tabs = [
@@ -34,70 +33,98 @@ export default function NewTask() {
     { name: '确认提交', icon: Check },
   ];
 
-  const handleFileUpload = (type: keyof typeof uploadedFiles, file: File) => {
-    setUploadedFiles((prev) => ({ ...prev, [type]: file }));
+  const handleFileUpload = async (file: File) => {
+    setParseStatus(null);
+    const result = await parseProfileFile(file);
     
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
-        console.log('Parsed Excel:', workbook);
-      } catch (err) {
-        console.error('Error parsing file:', err);
+    if (result.success && result.data) {
+      setParsedData(result.data);
+      setParseStatus(result);
+      
+      if (result.data.injectionPlan) {
+        setFormData((prev) => ({
+          ...prev,
+          heatRate: result.data!.injectionPlan!.heatRate,
+          pressureDrop: result.data!.injectionPlan!.pressureDrop,
+          duration: result.data!.injectionPlan!.duration,
+        }));
       }
-    };
-    reader.readAsArrayBuffer(file);
+      if (result.data.geomechanics) {
+        setFormData((prev) => ({
+          ...prev,
+          youngsModulus: result.data!.geomechanics!.youngsModulus,
+          poissonRatio: result.data!.geomechanics!.poissonRatio,
+          cohesion: result.data!.geomechanics!.cohesion,
+          frictionAngle: result.data!.geomechanics!.frictionAngle,
+          tensileStrength: result.data!.geomechanics!.tensileStrength,
+        }));
+      }
+    } else {
+      setParseStatus(result);
+    }
   };
 
-  const handleDrop = (e: React.DragEvent, type: keyof typeof uploadedFiles) => {
+  const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
     if (file && (file.name.endsWith('.xlsx') || file.name.endsWith('.csv'))) {
-      handleFileUpload(type, file);
+      await handleFileUpload(file);
     }
   };
 
   const validateForm = () => {
     const errors: string[] = [];
     if (!formData.name.trim()) errors.push('请输入任务名称');
-    if (formData.heatRate < 0) errors.push('注热速率不能为负数');
-    if (formData.pressureDrop < 0) errors.push('降压幅度不能为负数');
-    if (formData.duration <= 0) errors.push('模拟时长必须大于0');
+    if (formData.heatRate <= 0 || formData.heatRate > 500) errors.push('注热速率必须在1-500 kW范围内');
+    if (formData.pressureDrop <= 0 || formData.pressureDrop > 10) errors.push('降压幅度必须在0.1-10 MPa范围内');
+    if (formData.duration <= 0 || formData.duration > 8760) errors.push('模拟时长必须在1-8760小时范围内');
+    if (formData.youngsModulus <= 0) errors.push('杨氏模量必须大于0');
+    if (formData.poissonRatio <= 0 || formData.poissonRatio >= 0.5) errors.push('泊松比必须在0-0.5范围内');
+    if (formData.cohesion <= 0) errors.push('内聚力必须大于0');
+    if (formData.frictionAngle <= 0 || formData.frictionAngle >= 90) errors.push('内摩擦角必须在0-90度范围内');
     setValidationErrors(errors);
     return errors.length === 0;
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!validateForm()) return;
+    
+    setIsSubmitting(true);
+    try {
+      const wellProfile = parsedData?.wellProfile || {
+        depth: [0, 200, 400, 600, 800, 1000, 1200],
+        temperature: [4, 8, 12, 16, 20, 24, 28],
+        pressure: [10, 12, 14, 16, 18, 20, 22],
+      };
 
-    createTask({
-      name: formData.name,
-      wellId: formData.wellId,
-      wellName: formData.wellName,
-      parameters: {
-        wellProfile: {
-          depth: [0, 200, 400, 600, 800, 1000, 1200],
-          temperature: [4, 8, 12, 16, 20, 24, 28],
-          pressure: [10, 12, 14, 16, 18, 20, 22],
+      const task = await createTask({
+        name: formData.name,
+        wellId: formData.wellId,
+        wellName: formData.wellName,
+        parameters: {
+          wellProfile,
+          injectionPlan: {
+            heatRate: formData.heatRate,
+            pressureDrop: formData.pressureDrop,
+            duration: formData.duration,
+          },
+          geomechanics: {
+            youngsModulus: formData.youngsModulus,
+            poissonRatio: formData.poissonRatio,
+            cohesion: formData.cohesion,
+            frictionAngle: formData.frictionAngle,
+            tensileStrength: formData.tensileStrength,
+          },
         },
-        injectionPlan: {
-          heatRate: formData.heatRate,
-          pressureDrop: formData.pressureDrop,
-          duration: formData.duration,
-        },
-        geomechanics: {
-          youngsModulus: formData.youngsModulus,
-          poissonRatio: formData.poissonRatio,
-          cohesion: formData.cohesion,
-          frictionAngle: formData.frictionAngle,
-          tensileStrength: formData.tensileStrength,
-        },
-      },
-      createdBy: '张工程师',
-    });
+      });
 
-    navigate('/tasks');
+      navigate(`/tasks/${task.id}`);
+    } catch (error) {
+      console.error('Failed to create task:', error);
+      setValidationErrors(['创建任务失败，请重试']);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -107,6 +134,13 @@ export default function NewTask() {
           <h1 className="text-2xl font-display font-bold text-white">新建模拟任务</h1>
           <p className="text-gray-400 mt-1">配置参数并创建水合物分解模拟</p>
         </div>
+        <button
+          onClick={generateProfileTemplate}
+          className="tech-btn-outline flex items-center gap-2"
+        >
+          <Download className="w-4 h-4" />
+          下载参数模板
+        </button>
       </div>
 
       <div className="flex items-center justify-center mb-8">
@@ -173,54 +207,62 @@ export default function NewTask() {
               </select>
             </div>
 
-            <div className="grid grid-cols-3 gap-4">
-              {[
-                { key: 'profile', label: '地层温压剖面', accept: '.xlsx,.csv' },
-                { key: 'injection', label: '注入方案', accept: '.xlsx,.csv' },
-                { key: 'mechanics', label: '地质力学参数', accept: '.xlsx,.csv' },
-              ].map((item) => (
-                <div key={item.key}>
-                  <label className="block text-sm font-medium text-gray-300 mb-2">
-                    {item.label}
-                  </label>
-                  <div
-                    onDrop={(e) => handleDrop(e, item.key as any)}
-                    onDragOver={(e) => e.preventDefault()}
-                    className="border-2 border-dashed border-white/20 rounded-lg p-6 text-center hover:border-tech-500/50 transition-colors cursor-pointer"
-                  >
-                    {uploadedFiles[item.key as keyof typeof uploadedFiles] ? (
-                      <div className="flex items-center justify-center gap-2">
-                        <Check className="w-5 h-5 text-accent-green" />
-                        <span className="text-sm text-accent-green">
-                          {uploadedFiles[item.key as keyof typeof uploadedFiles]?.name}
-                        </span>
-                      </div>
-                    ) : (
-                      <>
-                        <Upload className="w-8 h-8 text-gray-500 mx-auto mb-2" />
-                        <p className="text-sm text-gray-400">拖拽或点击上传</p>
-                        <p className="text-xs text-gray-500 mt-1">支持 {item.accept}</p>
-                      </>
-                    )}
-                    <input
-                      type="file"
-                      accept={item.accept}
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleFileUpload(item.key as any, file);
-                      }}
-                    />
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-2">
+                上传参数文件 (可选)
+              </label>
+              <div
+                onDrop={handleDrop}
+                onDragOver={(e) => e.preventDefault()}
+                className="border-2 border-dashed border-white/20 rounded-lg p-8 text-center hover:border-tech-500/50 transition-colors cursor-pointer"
+                onClick={() => document.getElementById('fileInput')?.click()}
+              >
+                {parsedData ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-center gap-2">
+                      <Check className="w-6 h-6 text-accent-green" />
+                      <span className="text-accent-green font-medium">文件解析成功</span>
+                    </div>
+                    <div className="text-sm text-gray-400 space-y-1">
+                      <p>地层剖面数据点: {parsedData.wellProfile.depth.length} 个</p>
+                      {parsedData.injectionPlan && (
+                        <p>注入方案: {parsedData.injectionPlan.heatRate}kW / {parsedData.injectionPlan.pressureDrop}MPa</p>
+                      )}
+                      {parsedData.geomechanics && (
+                        <p>地质力学参数已加载</p>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ) : parseStatus && !parseStatus.success ? (
+                  <div className="flex items-center justify-center gap-2">
+                    <X className="w-6 h-6 text-accent-red" />
+                    <span className="text-accent-red">{parseStatus.error}</span>
+                  </div>
+                ) : (
+                  <>
+                    <Upload className="w-12 h-12 text-gray-500 mx-auto mb-3" />
+                    <p className="text-white font-medium">拖拽或点击上传参数文件</p>
+                    <p className="text-sm text-gray-500 mt-1">支持 .xlsx, .csv 格式，可包含多个sheet</p>
+                  </>
+                )}
+                <input
+                  id="fileInput"
+                  type="file"
+                  accept=".xlsx,.csv"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (file) await handleFileUpload(file);
+                  }}
+                />
+              </div>
             </div>
 
             {validationErrors.length > 0 && (
               <div className="p-4 bg-accent-red/10 border border-accent-red/30 rounded-lg">
                 {validationErrors.map((err, idx) => (
                   <p key={idx} className="text-sm text-accent-red flex items-center gap-2">
-                    <X className="w-4 h-4" />
+                    <AlertCircle className="w-4 h-4" />
                     {err}
                   </p>
                 ))}
@@ -376,6 +418,10 @@ export default function NewTask() {
                   <span className="text-gray-400">杨氏模量:</span>
                   <span className="text-white ml-2">{formData.youngsModulus} GPa</span>
                 </div>
+                <div>
+                  <span className="text-gray-400">数据来源:</span>
+                  <span className="text-white ml-2">{parsedData ? '文件解析' : '默认参数'}</span>
+                </div>
               </div>
             </div>
 
@@ -384,7 +430,7 @@ export default function NewTask() {
               <div className="space-y-2">
                 <p className="text-sm text-accent-green flex items-center gap-2">
                   <Check className="w-4 h-4" />
-                  地层温压剖面数据完整
+                  {parsedData ? `地层温压剖面数据完整 (${parsedData.wellProfile.depth.length}个数据点)` : '使用默认地层剖面数据'}
                 </p>
                 <p className="text-sm text-accent-green flex items-center gap-2">
                   <Check className="w-4 h-4" />
@@ -412,7 +458,11 @@ export default function NewTask() {
         {activeTab < tabs.length - 1 ? (
           <button
             onClick={() => {
-              if (activeTab === 0 && !validateForm()) return;
+              if (activeTab === 0 && !formData.name.trim()) {
+                setValidationErrors(['请输入任务名称']);
+                return;
+              }
+              setValidationErrors([]);
               setActiveTab(activeTab + 1);
             }}
             className="tech-btn flex items-center gap-2"
@@ -421,9 +471,13 @@ export default function NewTask() {
             <ArrowRight className="w-4 h-4" />
           </button>
         ) : (
-          <button onClick={handleSubmit} className="tech-btn flex items-center gap-2">
+          <button
+            onClick={handleSubmit}
+            disabled={isSubmitting}
+            className="tech-btn flex items-center gap-2 disabled:opacity-50"
+          >
             <Check className="w-4 h-4" />
-            创建并开始模拟
+            {isSubmitting ? '创建中...' : '创建并开始模拟'}
           </button>
         )}
       </div>

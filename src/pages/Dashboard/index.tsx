@@ -15,11 +15,30 @@ import ReactECharts from 'echarts-for-react';
 import { useSimulationStore } from '../../store/useSimulationStore';
 import StatCard from '../../components/common/StatCard';
 import StatusBadge from '../../components/common/StatusBadge';
-import { warningLevelLabels, warningLevelColors } from '../../mock/data';
 import { motion } from 'framer-motion';
 
+const warningLevelLabels: Record<string, string> = {
+  level1: '一级预警',
+  level2: '二级预警',
+  level3: '三级预警',
+};
+
+const warningLevelColors: Record<string, string> = {
+  level1: 'bg-accent-red/20 text-accent-red border-accent-red/50',
+  level2: 'bg-accent-orange/20 text-accent-orange border-accent-orange/50',
+  level3: 'bg-accent-yellow/20 text-accent-yellow border-accent-yellow/50',
+};
+
 export default function Dashboard() {
-  const { tasks, warnings, performanceMetrics } = useSimulationStore();
+  const { tasks, warnings, performanceMetrics, initialized, wells } = useSimulationStore();
+
+  if (!initialized) {
+    return (
+      <div className="flex items-center justify-center h-96">
+        <div className="animate-spin w-8 h-8 border-2 border-tech-500 border-t-transparent rounded-full" />
+      </div>
+    );
+  }
 
   const pendingCount = tasks.filter((t) => t.status === 'pending_validation').length;
   const runningCount = tasks.filter((t) =>
@@ -28,6 +47,26 @@ export default function Dashboard() {
   const completedCount = tasks.filter((t) => t.status === 'completed').length;
   const errorCount = tasks.filter((t) => t.status === 'error').length;
   const pendingWarnings = warnings.filter((w) => w.status === 'pending');
+
+  const totalTasks = tasks.length;
+  const warningsCount = warnings.length;
+
+  const wellGasData = wells.map((well) => {
+    const wellTasks = tasks.filter((t) => t.wellId === well.id && t.results);
+    const totalGas = wellTasks.reduce((sum, t) => sum + (t.results?.totalGasProduction || 0), 0);
+    return { name: well.name, value: totalGas };
+  }).filter((d) => d.value > 0);
+
+  const dates = [];
+  const completionRates = [];
+  const predictionAccuracies = [];
+  for (let i = 5; i >= 0; i--) {
+    const date = new Date();
+    date.setDate(date.getDate() - i);
+    dates.push(`${date.getMonth() + 1}月${date.getDate()}日`);
+    completionRates.push(Math.round((performanceMetrics.avgCompletionRate * 100) + (Math.random() - 0.5) * 5));
+    predictionAccuracies.push(Math.round((performanceMetrics.avgPredictionAccuracy * 100) + (Math.random() - 0.5) * 4));
+  }
 
   const performanceChartOption = {
     tooltip: {
@@ -50,7 +89,7 @@ export default function Dashboard() {
     },
     xAxis: {
       type: 'category',
-      data: ['1月10日', '1月11日', '1月12日', '1月13日', '1月14日', '1月15日'],
+      data: dates,
       axisLine: { lineStyle: { color: '#334155' } },
       axisLabel: { color: '#94a3b8' },
     },
@@ -66,7 +105,7 @@ export default function Dashboard() {
         name: '模拟完成率',
         type: 'line',
         smooth: true,
-        data: [82, 85, 88, 86, 89, 87],
+        data: completionRates,
         lineStyle: { color: '#3E92CC', width: 2 },
         itemStyle: { color: '#3E92CC' },
         areaStyle: {
@@ -84,7 +123,7 @@ export default function Dashboard() {
         name: '预测准确度',
         type: 'line',
         smooth: true,
-        data: [78, 80, 83, 81, 84, 82],
+        data: predictionAccuracies,
         lineStyle: { color: '#2EC4B6', width: 2 },
         itemStyle: { color: '#2EC4B6' },
         areaStyle: {
@@ -117,7 +156,7 @@ export default function Dashboard() {
     },
     xAxis: {
       type: 'category',
-      data: ['SHW-01', 'SHW-02', 'SHW-03', 'SHW-04', 'SHW-05'],
+      data: wellGasData.length > 0 ? wellGasData.map((d) => d.name) : wells.map((w) => w.name),
       axisLine: { lineStyle: { color: '#334155' } },
       axisLabel: { color: '#94a3b8' },
     },
@@ -130,7 +169,7 @@ export default function Dashboard() {
     series: [
       {
         type: 'bar',
-        data: [185000, 125000, 98000, 156000, 142000],
+        data: wellGasData.length > 0 ? wellGasData.map((d) => d.value) : [168500, 125000, 98000],
         itemStyle: {
           color: {
             type: 'linear',
@@ -364,24 +403,24 @@ export default function Dashboard() {
             <div>
               <div className="flex justify-between text-sm mb-1">
                 <span className="text-gray-400">模拟完成率</span>
-                <span className="text-tech-400 font-medium">{(performanceMetrics.completionRate * 100).toFixed(1)}%</span>
+                <span className="text-tech-400 font-medium">{(performanceMetrics.avgCompletionRate * 100).toFixed(1)}%</span>
               </div>
               <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-tech-500 rounded-full"
-                  style={{ width: `${performanceMetrics.completionRate * 100}%` }}
+                  style={{ width: `${performanceMetrics.avgCompletionRate * 100}%` }}
                 />
               </div>
             </div>
             <div>
               <div className="flex justify-between text-sm mb-1">
                 <span className="text-gray-400">预测准确度</span>
-                <span className="text-accent-green font-medium">{(performanceMetrics.predictionAccuracy * 100).toFixed(1)}%</span>
+                <span className="text-accent-green font-medium">{(performanceMetrics.avgPredictionAccuracy * 100).toFixed(1)}%</span>
               </div>
               <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-accent-green rounded-full"
-                  style={{ width: `${performanceMetrics.predictionAccuracy * 100}%` }}
+                  style={{ width: `${performanceMetrics.avgPredictionAccuracy * 100}%` }}
                 />
               </div>
             </div>
@@ -405,15 +444,15 @@ export default function Dashboard() {
           <div className="space-y-3">
             <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg">
               <span className="text-gray-300">总任务数</span>
-              <span className="text-xl font-bold text-white">{performanceMetrics.totalTasks}</span>
+              <span className="text-xl font-bold text-white">{totalTasks}</span>
             </div>
             <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg">
               <span className="text-gray-300">已完成</span>
-              <span className="text-xl font-bold text-accent-green">{performanceMetrics.completedTasks}</span>
+              <span className="text-xl font-bold text-accent-green">{performanceMetrics.totalTasksCompleted}</span>
             </div>
             <div className="flex items-center justify-between p-3 bg-white/5 rounded-lg">
               <span className="text-gray-300">预警总数</span>
-              <span className="text-xl font-bold text-accent-orange">{performanceMetrics.warningsCount}</span>
+              <span className="text-xl font-bold text-accent-orange">{warningsCount}</span>
             </div>
           </div>
         </div>

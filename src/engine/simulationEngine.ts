@@ -136,7 +136,9 @@ export class HydrateSimulationEngine {
     this.currentState.cumulativeGas += gasRate * dt / 24;
 
     const decompositionFront = this.calculateDecompositionFront();
+    const stabilityIndex = this.calculateStabilityIndex();
     const warnings = this.checkThresholds();
+    const shouldPause = stabilityIndex < this.thresholds.stabilityIndexThreshold * 0.7;
 
     return {
       timeStep: step,
@@ -145,9 +147,12 @@ export class HydrateSimulationEngine {
       pressure: [...this.currentState.pressure],
       temperature: [...this.currentState.temperature],
       gasProductionRate: gasRate,
+      gasProduction: gasRate,
       cumulativeGas: this.currentState.cumulativeGas,
+      stabilityIndex,
       decompositionFront,
       warnings,
+      shouldPause,
     };
   }
 
@@ -172,44 +177,67 @@ export class HydrateSimulationEngine {
     const stressRatio = maxStress / this.thresholds.stressThreshold;
     const stressKey = `stress-${step}`;
     
-    if (stressRatio >= this.thresholds.level1Ratio && !this.triggeredWarnings.has(stressKey)) {
+    if (stressRatio >= this.thresholds.level3Ratio && !this.triggeredWarnings.has(stressKey)) {
       this.triggeredWarnings.add(stressKey);
+      const level = stressRatio >= this.thresholds.level1Ratio ? 'level1' : stressRatio >= this.thresholds.level2Ratio ? 'level2' : 'level3';
       warnings.push({
         type: 'stress',
-        level: stressRatio >= this.thresholds.level1Ratio ? 'level1' : stressRatio >= this.thresholds.level2Ratio ? 'level2' : 'level3',
+        level,
         currentValue: maxStress,
         thresholdValue: this.thresholds.stressThreshold,
         message: `有效应力接近破坏准则，当前值已达阈值的 ${(stressRatio * 100).toFixed(1)}%`,
+        thresholdData: {
+          thresholdType: 'stress',
+          currentValue: maxStress,
+          thresholdValue: this.thresholds.stressThreshold,
+          ratio: stressRatio,
+        },
       });
     }
 
     if (step > 1) {
       const pressRate = Math.abs(this.currentState.pressure[0] - (this.currentState.pressure[1] || this.currentState.pressure[0]));
       const pressKey = `pressure-${step}`;
+      const pressRatio = pressRate / (this.thresholds.pressureRateThreshold + 0.001);
       
       if (pressRate >= this.thresholds.pressureRateThreshold && !this.triggeredWarnings.has(pressKey)) {
         this.triggeredWarnings.add(pressKey);
+        const level = pressRatio >= 1.5 ? 'level1' : 'level2';
         warnings.push({
           type: 'pressure',
-          level: pressRate >= this.thresholds.pressureRateThreshold * 1.5 ? 'level1' : 'level2',
+          level,
           currentValue: pressRate,
           thresholdValue: this.thresholds.pressureRateThreshold,
           message: `孔隙压力变化速率超过警戒值`,
+          thresholdData: {
+            thresholdType: 'pressure',
+            currentValue: pressRate,
+            thresholdValue: this.thresholds.pressureRateThreshold,
+            ratio: pressRatio,
+          },
         });
       }
     }
 
     const stabilityIndex = this.calculateStabilityIndex();
     const stabilityKey = `stability-${step}`;
+    const stabilityRatio = 1 - (stabilityIndex / (this.thresholds.stabilityIndexThreshold + 0.001));
     
     if (stabilityIndex < this.thresholds.stabilityIndexThreshold && !this.triggeredWarnings.has(stabilityKey)) {
       this.triggeredWarnings.add(stabilityKey);
+      const level = stabilityIndex < 0.6 ? 'level1' : stabilityIndex < 0.65 ? 'level2' : 'level3';
       warnings.push({
         type: 'stability',
-        level: stabilityIndex < 0.6 ? 'level1' : stabilityIndex < 0.65 ? 'level2' : 'level3',
+        level,
         currentValue: stabilityIndex,
         thresholdValue: this.thresholds.stabilityIndexThreshold,
         message: `地层稳定性指数偏低，当前值: ${stabilityIndex.toFixed(3)}`,
+        thresholdData: {
+          thresholdType: 'stability',
+          currentValue: stabilityIndex,
+          thresholdValue: this.thresholds.stabilityIndexThreshold,
+          ratio: stabilityRatio,
+        },
       });
     }
 

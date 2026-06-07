@@ -220,12 +220,16 @@ export class Database {
     await this.bulkPutToStore(STORES.simulationLogs, logs);
   }
 
-  async getAdjustmentLogs(taskId: string): Promise<AdjustmentLog[]> {
+  async getAllAdjustmentLogs(): Promise<AdjustmentLog[]> {
     const logs = await this.getAllFromStore<AdjustmentLog>(STORES.adjustmentLogs);
     return logs
-      .filter(l => l.taskId === taskId)
       .map(l => ({ ...l, createdAt: new Date(l.createdAt) }))
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  async getAdjustmentLogs(taskId: string): Promise<AdjustmentLog[]> {
+    const logs = await this.getAllAdjustmentLogs();
+    return logs.filter(l => l.taskId === taskId);
   }
 
   async saveAdjustmentLog(log: AdjustmentLog): Promise<void> {
@@ -278,7 +282,14 @@ export class Database {
 
   async getAllReports(): Promise<Report[]> {
     const reports = await this.getAllFromStore<Report>(STORES.reports);
-    return reports.map(r => ({ ...r, generatedAt: new Date(r.generatedAt) }));
+    return reports.map(r => ({ ...r, createdAt: new Date(r.createdAt) }));
+  }
+
+  async getAllPushRecords(): Promise<PushRecord[]> {
+    const records = await this.getAllFromStore<PushRecord>(STORES.pushRecords);
+    return records
+      .map(r => ({ ...r, createdAt: new Date(r.createdAt) }))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   }
 
   async saveReport(report: Report): Promise<void> {

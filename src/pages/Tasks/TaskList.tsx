@@ -3,10 +3,19 @@ import { Link } from 'react-router-dom';
 import { Search, Filter, Plus, Calendar, Eye, Play, Pause } from 'lucide-react';
 import { useSimulationStore } from '../../store/useSimulationStore';
 import StatusBadge from '../../components/common/StatusBadge';
-import { statusLabels } from '../../mock/data';
+
+const statusLabels: Record<string, string> = {
+  pending_validation: '待校验',
+  mesh_generation: '网格生成',
+  initialization: '初始化',
+  decomposition: '分解计算',
+  mechanics_evaluation: '力学评估',
+  completed: '已完成',
+  error: '异常',
+};
 
 export default function TaskList() {
-  const { tasks, updateTaskStatus } = useSimulationStore();
+  const { tasks, startSimulation, pauseSimulation, runningSimulations } = useSimulationStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [wellFilter, setWellFilter] = useState<string>('all');
@@ -135,16 +144,16 @@ export default function TaskList() {
                       </Link>
                       {task.status === 'pending_validation' && (
                         <button
-                          onClick={() => updateTaskStatus(task.id, 'mesh_generation', 15)}
+                          onClick={() => startSimulation(task.id)}
                           className="p-2 rounded-lg hover:bg-white/10 text-gray-400 hover:text-accent-green transition-colors"
                           title="开始模拟"
                         >
                           <Play className="w-4 h-4" />
                         </button>
                       )}
-                      {['decomposition', 'mesh_generation', 'initialization'].includes(task.status) && (
+                      {runningSimulations.has(task.id) && (
                         <button
-                          onClick={() => updateTaskStatus(task.id, 'pending_validation', task.progress)}
+                          onClick={() => pauseSimulation(task.id)}
                           className="p-2 rounded-lg hover:bg-white/10 text-gray-400 hover:text-accent-orange transition-colors"
                           title="暂停"
                         >

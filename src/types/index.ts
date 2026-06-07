@@ -5,11 +5,20 @@ export type SimulationStatus =
   | 'decomposition'
   | 'mechanics_evaluation'
   | 'completed'
-  | 'error';
+  | 'error'
+  | 'paused';
 
 export type WarningLevel = 'level1' | 'level2' | 'level3';
 export type WarningType = 'stress' | 'pressure' | 'stability';
-export type ApprovalStep = 'geologist_verify' | 'engineer_confirm' | 'field_push';
+export type ApprovalStep = 'first_level' | 'second_level';
+
+export interface User {
+  id: string;
+  name: string;
+  role: string;
+  department: string;
+  email: string;
+}
 
 export interface WellProfile {
   depth: number[];
@@ -43,7 +52,7 @@ export interface SimulationResults {
   maxPressure: number;
   totalGasProduction: number;
   stabilityIndex: number;
-  decompositionFront: number[];
+  decompositionFront?: number[];
 }
 
 export interface SimulationTask {
@@ -64,13 +73,16 @@ export interface Warning {
   id: string;
   taskId: string;
   taskName: string;
+  wellId: string;
+  wellName: string;
   level: WarningLevel;
   type: WarningType;
   message: string;
   thresholdData: {
+    thresholdType?: string;
     currentValue: number;
     thresholdValue: number;
-    ratio: number;
+    ratio?: number;
   };
   status: 'pending' | 'reviewed' | 'resolved';
   reviewedBy?: string;
@@ -99,29 +111,28 @@ export interface Approval {
   comments?: string;
   createdAt: Date;
   approvedAt?: Date;
+  submittedBy?: string;
 }
 
 export interface Report {
   id: string;
   taskId: string;
   taskName: string;
-  fileUrl: string;
-  summary: {
-    totalGas: number;
-    stabilityScore: number;
-    warningsCount: number;
-    simulationDuration: number;
-  };
-  generatedAt: Date;
+  fileName: string;
+  generatedBy: string;
+  createdAt: Date;
 }
 
 export interface SimulationLog {
-  id: string;
+  id?: string;
   taskId: string;
   timeStep: number;
   saturationData: number[];
+  temperatureData: number[];
   stressData: number[];
   pressureData: number[];
+  stabilityIndex: number;
+  gasProduction: number;
   timestamp: Date;
 }
 
@@ -130,8 +141,13 @@ export interface Well {
   name: string;
   location: string;
   depth: number;
-  isSuspended: boolean;
+  hydrateSaturation: number;
+  porosity: number;
+  permeability: number;
+  wellProfile?: WellProfile;
+  isSuspended?: boolean;
   instabilityCount: number;
+  createdAt: Date;
 }
 
 export interface Recommendation {
@@ -147,25 +163,26 @@ export interface Recommendation {
 }
 
 export interface PerformanceMetrics {
-  completionRate: number;
-  predictionAccuracy: number;
+  avgCompletionRate: number;
+  avgPredictionAccuracy: number;
   avgWarningResponseTime: number;
-  totalTasks: number;
-  completedTasks: number;
-  warningsCount: number;
+  totalTasksCompleted: number;
+  totalGasProduction: number;
 }
 
 export interface PushRecord {
   id: string;
   taskId: string;
-  taskName: string;
+  taskName?: string;
   targetRole: string;
   targetUserId?: string;
   targetUserName?: string;
-  message: string;
-  type: 'warning' | 'approval' | 'result' | 'notification';
+  type: 'warning' | 'approval' | 'result' | 'notification' | 'instability_pause' | 'completion' | 'approval_result';
+  title?: string;
+  content?: string;
+  message?: string;
   createdAt: Date;
-  read: boolean;
+  read?: boolean;
 }
 
 export interface ParsedProfileData {
@@ -181,13 +198,17 @@ export interface SimulationStepResult {
   pressure: number[];
   temperature: number[];
   gasProductionRate: number;
+  gasProduction: number;
   cumulativeGas: number;
   decompositionFront: number;
+  stabilityIndex: number;
+  shouldPause?: boolean;
   warnings: Array<{
     type: WarningType;
     level: WarningLevel;
     currentValue: number;
     thresholdValue: number;
     message: string;
+    thresholdData?: any;
   }>;
 }

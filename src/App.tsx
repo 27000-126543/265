@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import MainLayout from './components/layout/MainLayout';
 import Dashboard from './pages/Dashboard';
@@ -10,8 +11,24 @@ import Recommendations from './pages/Recommendations';
 import ApprovalCenter from './pages/Approvals';
 import DataExport from './pages/Export';
 import SystemSettings from './pages/Settings';
+import { useSimulationStore } from './store/useSimulationStore';
 
 export default function App() {
+  const init = useSimulationStore((state) => state.init);
+  const calculateDailyMetrics = useSimulationStore((state) => state.calculateDailyMetrics);
+
+  useEffect(() => {
+    init().then(() => {
+      calculateDailyMetrics();
+    });
+
+    const dailyInterval = setInterval(() => {
+      calculateDailyMetrics();
+    }, 3600000);
+
+    return () => clearInterval(dailyInterval);
+  }, [init, calculateDailyMetrics]);
+
   return (
     <Router>
       <Routes>

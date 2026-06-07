@@ -1,11 +1,23 @@
 import { useState } from 'react';
-import { AlertTriangle, Check, X, Clock, Filter, ChevronDown, Settings, Gauge, Droplets, Zap } from 'lucide-react';
+import { AlertTriangle, Check, X, Clock, Filter, Settings, Gauge, Droplets, Zap } from 'lucide-react';
 import { useSimulationStore } from '../../store/useSimulationStore';
-import { warningLevelColors, warningLevelLabels } from '../../mock/data';
 import { Link } from 'react-router-dom';
+import type { WarningLevel, WarningType, InjectionPlan } from '../../types';
+
+const warningLevelLabels: Record<string, string> = {
+  level1: '一级预警',
+  level2: '二级预警',
+  level3: '三级预警',
+};
+
+const warningLevelColors: Record<string, string> = {
+  level1: 'bg-accent-red/20 text-accent-red border-accent-red/50',
+  level2: 'bg-accent-orange/20 text-accent-orange border-accent-orange/50',
+  level3: 'bg-accent-yellow/20 text-accent-yellow border-accent-yellow/50',
+};
 
 export default function WarningCenter() {
-  const { warnings, updateWarningStatus, adjustParameters } = useSimulationStore();
+  const { warnings, updateWarningStatus, adjustParameters, currentUser } = useSimulationStore();
   const [filterLevel, setFilterLevel] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [showAdjustModal, setShowAdjustModal] = useState(false);
@@ -19,7 +31,7 @@ export default function WarningCenter() {
 
   const handleReview = (warningId: string, action: 'approve' | 'adjust') => {
     if (action === 'approve') {
-      updateWarningStatus(warningId, 'reviewed', '张工程师');
+      updateWarningStatus(warningId, 'reviewed', currentUser.name);
     } else {
       setSelectedWarning(warningId);
       setShowAdjustModal(true);
@@ -34,23 +46,38 @@ export default function WarningCenter() {
     adjustParameters(
       warning.taskId,
       warning.id,
-      { heatRate: 180, pressureDrop: 4.0 },
       { heatRate, pressureDrop },
-      '张工程师',
+      currentUser.name,
       reason
     );
-    updateWarningStatus(selectedWarning, 'resolved', '张工程师');
+    updateWarningStatus(selectedWarning, 'resolved', currentUser.name);
     setShowAdjustModal(false);
     setSelectedWarning(null);
   };
 
-  const getTypeIcon = (type: string) => {
+  const getTypeIcon = (type: WarningType) => {
     switch (type) {
       case 'stress': return <Gauge className="w-4 h-4" />;
       case 'pressure': return <Droplets className="w-4 h-4" />;
       case 'stability': return <Zap className="w-4 h-4" />;
       default: return <AlertTriangle className="w-4 h-4" />;
     }
+  };
+
+  const getTypeLabel = (type: WarningType) => {
+    switch (type) {
+      case 'stress': return '应力异常';
+      case 'pressure': return '压力异常';
+      case 'stability': return '稳定性预警';
+      default: return '未知预警';
+    }
+  };
+
+  const getThresholdRatio = (warning: any) => {
+    if (warning.thresholdData?.ratio !== undefined) {
+      return warning.thresholdData.ratio;
+    }
+    return warning.thresholdData?.currentValue / warning.thresholdData?.thresholdValue;
   };
 
   return (
@@ -108,82 +135,85 @@ export default function WarningCenter() {
       </div>
 
       <div className="space-y-4">
-        {filteredWarnings.map((warning) => (
-          <div
-            key={warning.id}
-            className={`glass-card p-6 border-l-4 ${
-              warning.level === 'level1' ? 'border-accent-red' :
-              warning.level === 'level2' ? 'border-accent-orange' :
-              'border-accent-yellow'
-            }`}
-          >
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <div className="flex items-center gap-3 mb-3">
-                  <span className={`px-3 py-1 rounded-full text-xs font-medium border ${warningLevelColors[warning.level]}`}>
-                    {warningLevelLabels[warning.level]}
-                  </span>
-                  <span className="flex items-center gap-1 text-sm text-gray-400">
-                    {getTypeIcon(warning.type)}
-                    {warning.type === 'stress' ? '应力异常' : warning.type === 'pressure' ? '压力异常' : '稳定性预警'}
-                  </span>
-                  <span className={`text-xs px-2 py-1 rounded ${
-                    warning.status === 'pending' ? 'bg-accent-red/20 text-accent-red animate-pulse' :
-                    warning.status === 'reviewed' ? 'bg-accent-orange/20 text-accent-orange' :
-                    'bg-accent-green/20 text-accent-green'
-                  }`}>
-                    {warning.status === 'pending' ? '待处理' : warning.status === 'reviewed' ? '已复核' : '已解决'}
-                  </span>
-                </div>
-
-                <h3 className="text-lg font-semibold text-white mb-2">{warning.message}</h3>
-
-                <div className="flex items-center gap-6 text-sm">
-                  <Link to={`/tasks/${warning.taskId}`} className="text-tech-400 hover:underline">
-                    {warning.taskName}
-                  </Link>
-                  <div className="flex items-center gap-2 text-gray-400">
-                    <span>当前值:</span>
-                    <span className="text-white font-medium">{warning.thresholdData.currentValue.toFixed(2)}</span>
-                    <span>/ 阈值:</span>
-                    <span className="text-accent-orange font-medium">{warning.thresholdData.thresholdValue}</span>
-                    <span className={`ml-2 px-2 py-0.5 rounded text-xs ${
-                      warning.thresholdData.ratio >= 0.95 ? 'bg-accent-red/20 text-accent-red' :
-                      warning.thresholdData.ratio >= 0.85 ? 'bg-accent-orange/20 text-accent-orange' :
-                      'bg-accent-yellow/20 text-accent-yellow'
-                    }`}>
-                      超过 {(warning.thresholdData.ratio * 100).toFixed(0)}%
+        {filteredWarnings.map((warning) => {
+          const ratio = getThresholdRatio(warning);
+          return (
+            <div
+              key={warning.id}
+              className={`glass-card p-6 border-l-4 ${
+                warning.level === 'level1' ? 'border-accent-red' :
+                warning.level === 'level2' ? 'border-accent-orange' :
+                'border-accent-yellow'
+              }`}
+            >
+              <div className="flex items-start justify-between">
+                <div className="flex-1">
+                  <div className="flex items-center gap-3 mb-3">
+                    <span className={`px-3 py-1 rounded-full text-xs font-medium border ${warningLevelColors[warning.level]}`}>
+                      {warningLevelLabels[warning.level]}
                     </span>
+                    <span className="flex items-center gap-1 text-sm text-gray-400">
+                      {getTypeIcon(warning.type)}
+                      {getTypeLabel(warning.type)}
+                    </span>
+                    <span className={`text-xs px-2 py-1 rounded ${
+                      warning.status === 'pending' ? 'bg-accent-red/20 text-accent-red animate-pulse' :
+                      warning.status === 'reviewed' ? 'bg-accent-orange/20 text-accent-orange' :
+                      'bg-accent-green/20 text-accent-green'
+                    }`}>
+                      {warning.status === 'pending' ? '待处理' : warning.status === 'reviewed' ? '已复核' : '已解决'}
+                    </span>
+                  </div>
+
+                  <h3 className="text-lg font-semibold text-white mb-2">{warning.message}</h3>
+
+                  <div className="flex items-center gap-6 text-sm">
+                    <Link to={`/tasks/${warning.taskId}`} className="text-tech-400 hover:underline">
+                      {warning.wellName}
+                    </Link>
+                    <div className="flex items-center gap-2 text-gray-400">
+                      <span>当前值:</span>
+                      <span className="text-white font-medium">{warning.thresholdData.currentValue.toFixed(2)}</span>
+                      <span>/ 阈值:</span>
+                      <span className="text-accent-orange font-medium">{warning.thresholdData.thresholdValue}</span>
+                      <span className={`ml-2 px-2 py-0.5 rounded text-xs ${
+                        ratio >= 0.95 ? 'bg-accent-red/20 text-accent-red' :
+                        ratio >= 0.85 ? 'bg-accent-orange/20 text-accent-orange' :
+                        'bg-accent-yellow/20 text-accent-yellow'
+                      }`}>
+                        超过 {(ratio * 100).toFixed(0)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-4 text-xs text-gray-500">
+                    <span>触发时间: {new Date(warning.createdAt).toLocaleString()}</span>
+                    {warning.reviewedBy && <span>处理人: {warning.reviewedBy}</span>}
                   </div>
                 </div>
 
-                <div className="mt-3 flex items-center gap-4 text-xs text-gray-500">
-                  <span>触发时间: {new Date(warning.createdAt).toLocaleString()}</span>
-                  {warning.reviewedBy && <span>处理人: {warning.reviewedBy}</span>}
-                </div>
+                {warning.status === 'pending' && (
+                  <div className="flex items-center gap-2 ml-4">
+                    <button
+                      onClick={() => handleReview(warning.id, 'approve')}
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-green/20 text-accent-green hover:bg-accent-green/30 transition-colors"
+                    >
+                      <Check className="w-4 h-4" />
+                      确认通过
+                    </button>
+                    <button
+                      onClick={() => handleReview(warning.id, 'adjust')}
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-tech-500/20 text-tech-400 hover:bg-tech-500/30 transition-colors"
+                    >
+                      <Settings className="w-4 h-4" />
+                      调整参数
+                    </button>
+                  </div>
+                )}
               </div>
-
-              {warning.status === 'pending' && (
-                <div className="flex items-center gap-2 ml-4">
-                  <button
-                    onClick={() => handleReview(warning.id, 'approve')}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent-green/20 text-accent-green hover:bg-accent-green/30 transition-colors"
-                  >
-                    <Check className="w-4 h-4" />
-                    确认通过
-                  </button>
-                  <button
-                    onClick={() => handleReview(warning.id, 'adjust')}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-tech-500/20 text-tech-400 hover:bg-tech-500/30 transition-colors"
-                  >
-                    <Settings className="w-4 h-4" />
-                    调整参数
-                  </button>
-                </div>
-              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
 
         {filteredWarnings.length === 0 && (
           <div className="glass-card p-16 text-center">

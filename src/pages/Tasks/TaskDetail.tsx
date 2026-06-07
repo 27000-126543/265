@@ -1,11 +1,35 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Play, Pause, RotateCcw, Download, AlertTriangle, Check, Clock, Thermometer, Droplets, Gauge } from 'lucide-react';
+import {
+  ArrowLeft,
+  Play,
+  Pause,
+  Square,
+  Download,
+  AlertTriangle,
+  Check,
+  Clock,
+  Thermometer,
+  Droplets,
+  Gauge,
+  Settings,
+} from 'lucide-react';
 import ReactECharts from 'echarts-for-react';
 import { useSimulationStore } from '../../store/useSimulationStore';
 import StatusBadge from '../../components/common/StatusBadge';
-import { statusLabels, warningLevelColors, warningLevelLabels } from '../../mock/data';
-import type { SimulationLog } from '../../types';
+import type { InjectionPlan } from '../../types';
+
+const warningLevelLabels: Record<string, string> = {
+  level1: '一级预警',
+  level2: '二级预警',
+  level3: '三级预警',
+};
+
+const warningLevelColors: Record<string, string> = {
+  level1: 'bg-accent-red/20 text-accent-red border-accent-red/50',
+  level2: 'bg-accent-orange/20 text-accent-orange border-accent-orange/50',
+  level3: 'bg-accent-yellow/20 text-accent-yellow border-accent-yellow/50',
+};
 
 const statusOrder = [
   { key: 'pending_validation', label: '待校验', icon: Check },
@@ -19,64 +43,73 @@ const statusOrder = [
 export default function TaskDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { getTaskById, simulationLogs, warnings, updateTaskStatus, addSimulationLog } = useSimulationStore();
+  const {
+    getTaskById,
+    simulationLogs,
+    warnings,
+    loadSimulationLogs,
+    startSimulation,
+    pauseSimulation,
+    stopSimulation,
+    adjustParameters,
+    generateReport,
+    runningSimulations,
+    currentUser,
+    adjustmentLogs,
+  } = useSimulationStore();
+
   const [activeTab, setActiveTab] = useState('monitor');
-  const [isSimulating, setIsSimulating] = useState(false);
-  const intervalRef = useRef<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [showAdjustModal, setShowAdjustModal] = useState(false);
+  const [generatingReport, setGeneratingReport] = useState(false);
 
   const task = getTaskById(id || '');
   const logs = simulationLogs[id || ''] || [];
   const taskWarnings = warnings.filter((w) => w.taskId === id);
+  const taskAdjustmentLogs = adjustmentLogs.filter((a) => a.taskId === id);
+  const isRunning = runningSimulations.has(id || '');
 
   useEffect(() => {
-    if (task && task.status === 'decomposition') {
-      setIsSimulating(true);
-      startSimulation();
+    if (id) {
+      loadSimulationLogs(id).finally(() => setLoading(false));
     }
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [task?.id]);
+  }, [id]);
 
-  const startSimulation = () => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    intervalRef.current = window.setInterval(() => {
-      if (!task) return;
-      
-      const newLog: SimulationLog = {
-        id: `log-${task.id}-${Date.now()}`,
-        taskId: task.id,
-        timeStep: logs.length,
-        saturationData: Array.from({ length: 10 }, (_, i) => Math.max(0, 0.8 - (logs.length * 0.01) - Math.random() * 0.05)),
-        stressData: Array.from({ length: 10 }, () => 15 + Math.random() * 10 + logs.length * 0.1),
-        pressureData: Array.from({ length: 10 }, () => 14 + Math.random() * 5 + logs.length * 0.05),
-        timestamp: new Date(),
-      };
-      addSimulationLog(task.id, newLog);
-
-      const newProgress = Math.min(100, task.progress + 1);
-      if (newProgress >= 100) {
-        updateTaskStatus(task.id, 'mechanics_evaluation', 95);
-        setIsSimulating(false);
-        if (intervalRef.current) clearInterval(intervalRef.current);
-      } else {
-        updateTaskStatus(task.id, task.status, newProgress);
-      }
-    }, 2000);
+  const handleStart = () => {
+    if (task) {
+      startSimulation(task.id);
+    }
   };
 
-  const toggleSimulation = () => {
-    if (!task) return;
-    if (isSimulating) {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      setIsSimulating(false);
-    } else {
-      if (task.status === 'pending_validation' || task.status === 'mesh_generation') {
-        updateTaskStatus(task.id, 'decomposition', task.progress || 30);
-      }
-      setIsSimulating(true);
-      startSimulation();
+  const handlePause = () => {
+    if (task) {
+      pauseSimulation(task.id);
     }
+  };
+
+  const handleStop = () => {
+    if (task && window.confirm('确定要停止模拟吗？停止后将无法恢复。')) {
+      stopSimulation(task.id);
+    }
+  };
+
+  const handleGenerateReport = async () => {
+    if (!task) return;
+    setGeneratingReport(true);
+    try {
+      await generateReport(task.id);
+      alert('报告生成成功！');
+    } catch (error) {
+      alert('报告生成失败，请重试。');
+    } finally {
+      setGeneratingReport(false);
+    }
+  };
+
+  const handleAdjust = (newParams: Partial<InjectionPlan>, reason: string) => {
+    if (!task) return;
+    adjustParameters(task.id, undefined, newParams, currentUser.name, reason);
+    setShowAdjustModal(false);
   };
 
   if (!task) {
@@ -93,7 +126,7 @@ export default function TaskDetail() {
   const currentStatusIndex = statusOrder.findIndex((s) => s.key === task.status);
 
   const saturationChartOption = {
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', backgroundColor: 'rgba(15, 23, 42, 0.95)', borderColor: 'rgba(62, 146, 204, 0.3)', textStyle: { color: '#fff' } },
     grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
     xAxis: {
       type: 'category',
@@ -133,7 +166,7 @@ export default function TaskDetail() {
   };
 
   const stressChartOption = {
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', backgroundColor: 'rgba(15, 23, 42, 0.95)', borderColor: 'rgba(62, 146, 204, 0.3)', textStyle: { color: '#fff' } },
     legend: { data: ['最大应力', '平均应力', '破坏阈值'], textStyle: { color: '#94a3b8' }, top: 0 },
     grid: { left: '3%', right: '4%', bottom: '3%', top: '15%', containLabel: true },
     xAxis: {
@@ -174,7 +207,7 @@ export default function TaskDetail() {
   };
 
   const pressureChartOption = {
-    tooltip: { trigger: 'axis' },
+    tooltip: { trigger: 'axis', backgroundColor: 'rgba(15, 23, 42, 0.95)', borderColor: 'rgba(62, 146, 204, 0.3)', textStyle: { color: '#fff' } },
     grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
     xAxis: {
       type: 'category',
@@ -205,6 +238,14 @@ export default function TaskDetail() {
     ],
   };
 
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-16">
+        <div className="animate-spin w-8 h-8 border-2 border-tech-500 border-t-transparent rounded-full" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -220,29 +261,59 @@ export default function TaskDetail() {
             <div className="flex items-center gap-3 mt-1">
               <span className="text-gray-400">{task.wellName}</span>
               <StatusBadge status={task.status} />
+              {isRunning && (
+                <span className="flex items-center gap-1 text-xs text-accent-green">
+                  <span className="w-2 h-2 bg-accent-green rounded-full animate-pulse" />
+                  运行中
+                </span>
+              )}
             </div>
           </div>
         </div>
         <div className="flex items-center gap-3">
           {task.status !== 'completed' && task.status !== 'error' && (
-            <button
-              onClick={toggleSimulation}
-              className={`tech-btn flex items-center gap-2 ${isSimulating ? 'bg-accent-orange/80' : ''}`}
-            >
-              {isSimulating ? (
-                <><Pause className="w-4 h-4" /> 暂停</>
+            <>
+              {!isRunning ? (
+                <button
+                  onClick={handleStart}
+                  className="tech-btn flex items-center gap-2"
+                >
+                  <Play className="w-4 h-4" /> 开始模拟
+                </button>
               ) : (
-                <><Play className="w-4 h-4" /> 开始模拟</>
+                <button
+                  onClick={handlePause}
+                  className="tech-btn flex items-center gap-2 bg-accent-orange/80"
+                >
+                  <Pause className="w-4 h-4" /> 暂停
+                </button>
               )}
+              {(isRunning || task.status === 'paused') && (
+                <button
+                  onClick={handleStop}
+                  className="tech-btn-outline flex items-center gap-2 text-accent-red border-accent-red/50 hover:bg-accent-red/10"
+                >
+                  <Square className="w-4 h-4" /> 停止
+                </button>
+              )}
+            </>
+          )}
+          {task.status === 'completed' && (
+            <button
+              onClick={handleGenerateReport}
+              disabled={generatingReport}
+              className="tech-btn flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              {generatingReport ? '生成中...' : '生成PDF报告'}
             </button>
           )}
-          <button className="tech-btn-outline flex items-center gap-2">
-            <RotateCcw className="w-4 h-4" />
-            重置
-          </button>
-          <button className="tech-btn-outline flex items-center gap-2">
-            <Download className="w-4 h-4" />
-            导出
+          <button
+            onClick={() => setShowAdjustModal(true)}
+            className="tech-btn-outline flex items-center gap-2"
+          >
+            <Settings className="w-4 h-4" />
+            调整参数
           </button>
         </div>
       </div>
@@ -502,26 +573,110 @@ export default function TaskDetail() {
       {activeTab === 'logs' && (
         <div className="glass-card p-6">
           <h4 className="text-lg font-semibold text-white mb-4">参数调整日志</h4>
-          <div className="space-y-4">
-            <div className="p-4 bg-white/5 rounded-lg border-l-4 border-tech-500">
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-medium text-white">自动调整 - 注热速率降低</span>
-                <span className="text-sm text-gray-400">2024-01-15 13:00:00</span>
-              </div>
-              <p className="text-sm text-gray-300 mb-2">原因：应力接近阈值，降低注热速率和降压幅度</p>
-              <div className="flex items-center gap-4 text-sm">
-                <span className="text-gray-400">
-                  注热速率: <span className="text-accent-red">180 kW</span> → <span className="text-accent-green">150 kW</span>
-                </span>
-                <span className="text-gray-400">
-                  降压幅度: <span className="text-accent-red">4.0 MPa</span> → <span className="text-accent-green">3.5 MPa</span>
-                </span>
-              </div>
-              <p className="text-xs text-gray-500 mt-2">操作人：张工程师</p>
+          {taskAdjustmentLogs.length === 0 ? (
+            <div className="text-center py-8 text-gray-400">
+              暂无调整记录
             </div>
+          ) : (
+            <div className="space-y-4">
+              {taskAdjustmentLogs.map((log) => (
+                <div key={log.id} className="p-4 bg-white/5 rounded-lg border-l-4 border-tech-500">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-medium text-white">参数调整</span>
+                    <span className="text-sm text-gray-400">{new Date(log.createdAt).toLocaleString()}</span>
+                  </div>
+                  <p className="text-sm text-gray-300 mb-2">原因：{log.reason}</p>
+                  <div className="flex items-center gap-4 text-sm">
+                    {log.oldParams.heatRate !== undefined && log.newParams.heatRate !== undefined && (
+                      <span className="text-gray-400">
+                        注热速率: <span className="text-accent-red">{log.oldParams.heatRate} kW</span> → <span className="text-accent-green">{log.newParams.heatRate} kW</span>
+                      </span>
+                    )}
+                    {log.oldParams.pressureDrop !== undefined && log.newParams.pressureDrop !== undefined && (
+                      <span className="text-gray-400">
+                        降压幅度: <span className="text-accent-red">{log.oldParams.pressureDrop} MPa</span> → <span className="text-accent-green">{log.newParams.pressureDrop} MPa</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2">操作人：{log.adjustedBy}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {showAdjustModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+          <div className="glass-card p-8 w-full max-w-lg">
+            <h3 className="text-xl font-semibold text-white mb-6">调整注入参数</h3>
+            <AdjustmentForm
+              currentParams={task.parameters.injectionPlan}
+              onSubmit={handleAdjust}
+              onCancel={() => setShowAdjustModal(false)}
+            />
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function AdjustmentForm({
+  currentParams,
+  onSubmit,
+  onCancel,
+}: {
+  currentParams: InjectionPlan;
+  onSubmit: (newParams: Partial<InjectionPlan>, reason: string) => void;
+  onCancel: () => void;
+}) {
+  const [heatRate, setHeatRate] = useState(currentParams.heatRate);
+  const [pressureDrop, setPressureDrop] = useState(currentParams.pressureDrop);
+  const [reason, setReason] = useState('');
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <label className="block text-sm font-medium text-gray-300 mb-2">调整后注热速率 (kW)</label>
+        <input
+          type="number"
+          value={heatRate}
+          onChange={(e) => setHeatRate(Number(e.target.value))}
+          className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-tech-500/50"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-300 mb-2">调整后降压幅度 (MPa)</label>
+        <input
+          type="number"
+          step="0.1"
+          value={pressureDrop}
+          onChange={(e) => setPressureDrop(Number(e.target.value))}
+          className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white focus:outline-none focus:border-tech-500/50"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-300 mb-2">调整原因</label>
+        <textarea
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          rows={3}
+          placeholder="请说明调整原因..."
+          className="w-full px-4 py-3 bg-white/5 border border-white/10 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-tech-500/50 resize-none"
+        />
+      </div>
+      <div className="flex justify-end gap-3 pt-4">
+        <button onClick={onCancel} className="tech-btn-outline">
+          取消
+        </button>
+        <button
+          onClick={() => onSubmit({ heatRate, pressureDrop }, reason)}
+          className="tech-btn"
+        >
+          确认调整并重新计算
+        </button>
+      </div>
     </div>
   );
 }
